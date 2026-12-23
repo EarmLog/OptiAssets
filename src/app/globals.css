@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-bg: #0D0F14;
+  --color-surface-low: #13161E;
+  --color-surface: #191D28;
+  --color-surface-high: #202533;
+  --color-surface-highest: #272D3D;
+  --color-primary: #7CA2FF;
+  --color-on-primary: #0B1A3D;
+  --color-primary-container: #263B6B;
+  --color-on-primary-container: #D8E2FF;
+  --color-secondary: #9AB0D8;
+  --color-success: #6DD58C;
+  --color-warning: #F2C94C;
+  --color-danger: #F28B82;
+  --color-text-primary: #ECEFF4;
+  --color-text-secondary: #A0AAB8;
+  --color-text-muted: #6E7887;
+  --color-outline-subtle: rgba(255, 255, 255, 0.07);
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text-primary);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+}
+
+/* Custom scrollbars and styling */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-surface-highest);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-primary-container);
+}
