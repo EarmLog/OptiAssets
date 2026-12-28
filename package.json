@@ -13,6 +13,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "archiver": "^8.0.0",
     "autoprefixer": "^10.7.1",
     "lucide-react": "^1.95.0",
     "next": "^16.5.3",

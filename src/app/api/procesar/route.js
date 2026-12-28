@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import sharp from 'sharp';
 
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { imagenes, opciones } = body;
+    const { imagenes, opciones, sessionId } = body;
 
     if (!imagenes || !Array.isArray(imagenes) || imagenes.length === 0) {
       return NextResponse.json(
@@ -32,9 +33,18 @@ export async function POST(request) {
     let procesadasCount = 0;
     let erroresCount = 0;
 
-    // Determinar ruta base para carpeta nueva si aplica
+    const esArrastre = imagenes.some((img) => img.origen === 'arrastre') || Boolean(sessionId);
+
+    // Determinar directorio de salida base
     let dirSalidaBase = '';
-    if (modoSalida === 'carpeta_nueva' && imagenes.length > 0) {
+    let dirSalidaArrastre = '';
+
+    if (esArrastre) {
+      const sessId = sessionId || 'default';
+      dirSalidaArrastre = path.join(os.tmpdir(), 'assetslim', sessId, 'salida');
+      await fs.promises.mkdir(dirSalidaArrastre, { recursive: true });
+      dirSalidaBase = dirSalidaArrastre;
+    } else if (modoSalida === 'carpeta_nueva' && imagenes.length > 0) {
       const primerDirectorio = path.dirname(imagenes[0].rutaCompleta);
       dirSalidaBase = carpetaDestinoCustom.trim() || path.join(primerDirectorio, '_AssetSlim_Optimizado');
     }
@@ -46,11 +56,9 @@ export async function POST(request) {
         const formatoActualLower = img.formato.toLowerCase();
         let formatoFinal = formatoDestino === 'original' ? formatoActualLower : formatoDestino;
 
-        // Normalizar nombres de formato para comparaciones
         const normActual = formatoActualLower === 'jpg' ? 'jpeg' : formatoActualLower;
         const normDestino = formatoFinal === 'jpg' ? 'jpeg' : formatoFinal;
 
-        // Comprobar regla inteligente de omisión
         const debeOmmitir =
           omitirMismoFormato &&
           Number(factorEscala) === 1 &&
@@ -59,10 +67,21 @@ export async function POST(request) {
         if (debeOmmitir) {
           omitidasCount++;
           pesoTotalNuevo += img.peso;
-          resultados.println?.({ ...img, estado: 'omitida', motivo: 'Mismo formato y sin escalado' });
+
+          let rutaSalida = img.rutaCompleta;
+          if (esArrastre) {
+            // Copiar archivo original omitido a la salida de arrastre para mantener el pack completo
+            const subDir = path.dirname(img.rutaRelativa);
+            const dirDestinoSub = path.join(/*turbopackIgnore: true*/ dirSalidaArrastre, subDir);
+            await fs.promises.mkdir(dirDestinoSub, { recursive: true });
+            rutaSalida = path.join(/*turbopackIgnore: true*/ dirDestinoSub, img.nombre);
+            await fs.promises.copyFile(img.rutaCompleta, rutaSalida);
+          }
+
           resultados.push({
             ...img,
             estado: 'omitida',
+            rutaSalida,
             pesoNuevo: img.peso,
             ahorroBytes: 0,
             ahorroPorcentaje: 0,
@@ -71,10 +90,8 @@ export async function POST(request) {
           continue;
         }
 
-        // Procesar imagen con Sharp
         let pipeline = sharp(img.rutaCompleta, { failOnError: false });
 
-        // Aplicar redimensionamiento si factorEscala > 1
         if (Number(factorEscala) > 1) {
           const nuevoAncho = Math.round(img.ancho / Number(factorEscala));
           if (nuevoAncho > 0) {
@@ -82,7 +99,6 @@ export async function POST(request) {
           }
         }
 
-        // Aplicar formato y compresión
         const numCalidad = Number(calidad) || 80;
 
         switch (normDestino) {
@@ -104,33 +120,39 @@ export async function POST(request) {
             break;
         }
 
-        // Determinar ruta de salida
         let rutaSalida = img.rutaCompleta;
-        if (modoSalida === 'carpeta_nueva') {
-          // Mantener estructura relativa de subcarpetas
+
+        if (esArrastre) {
           const subDir = path.dirname(img.rutaRelativa);
-          const dirDestinoSub = path.join(dirSalidaBase, subDir);
+          const dirDestinoSub = path.join(/*turbopackIgnore: true*/ dirSalidaArrastre, subDir);
           await fs.promises.mkdir(dirDestinoSub, { recursive: true });
 
           const extOriginal = path.extname(img.nombre);
           const nombreSinExt = path.basename(img.nombre, extOriginal);
           const nuevaExt = `.${normDestino}`;
           const nombreNuevo = `${nombreSinExt}${nuevaExt}`;
-           rutaSalida = path.join(/*turbopackIgnore: true*/ dirDestinoSub, nombreNuevo);
-         } else if (modoSalida === 'reemplazar' && normActual !== normDestino) {
-           // Si cambia de formato y reemplaza, el archivo anterior se cambiará de extensión
-           const extOriginal = path.extname(img.nombre);
-           const nombreSinExt = path.basename(img.nombre, extOriginal);
-           const nuevaExt = `.${normDestino}`;
-           rutaSalida = path.join(/*turbopackIgnore: true*/ path.dirname(img.rutaCompleta), `${nombreSinExt}${nuevaExt}`);
+          rutaSalida = path.join(/*turbopackIgnore: true*/ dirDestinoSub, nombreNuevo);
+        } else if (modoSalida === 'carpeta_nueva') {
+          const subDir = path.dirname(img.rutaRelativa);
+          const dirDestinoSub = path.join(/*turbopackIgnore: true*/ dirSalidaBase, subDir);
+          await fs.promises.mkdir(dirDestinoSub, { recursive: true });
+
+          const extOriginal = path.extname(img.nombre);
+          const nombreSinExt = path.basename(img.nombre, extOriginal);
+          const nuevaExt = `.${normDestino}`;
+          const nombreNuevo = `${nombreSinExt}${nuevaExt}`;
+          rutaSalida = path.join(/*turbopackIgnore: true*/ dirDestinoSub, nombreNuevo);
+        } else if (modoSalida === 'reemplazar' && normActual !== normDestino) {
+          const extOriginal = path.extname(img.nombre);
+          const nombreSinExt = path.basename(img.nombre, extOriginal);
+          const nuevaExt = `.${normDestino}`;
+          rutaSalida = path.join(/*turbopackIgnore: true*/ path.dirname(img.rutaCompleta), `${nombreSinExt}${nuevaExt}`);
         }
 
-        // Ejecutar procesamiento y guardar buffer/archivo
         const buffer = await pipeline.toBuffer();
         await fs.promises.writeFile(rutaSalida, buffer);
 
-        // Si cambió el nombre/extensión al reemplazar, eliminar el antiguo si son distintos
-        if (modoSalida === 'reemplazar' && rutaSalida !== img.rutaCompleta) {
+        if (!esArrastre && modoSalida === 'reemplazar' && rutaSalida !== img.rutaCompleta) {
           await fs.promises.unlink(img.rutaCompleta).catch(() => {});
         }
 
@@ -153,7 +175,7 @@ export async function POST(request) {
       } catch (err) {
         console.error(`Error procesando ${img.nombre}:`, err);
         erroresCount++;
-        pesoTotalNuevo += img.peso; // Sumar peso original en caso de fallo para mantener coherencia
+        pesoTotalNuevo += img.peso;
         resultados.push({
           ...img,
           estado: 'error',
@@ -169,6 +191,11 @@ export async function POST(request) {
     const ahorroTotalPorcentaje =
       pesoTotalAnterior > 0 ? Number(((ahorroTotalBytes / pesoTotalAnterior) * 100).toFixed(2)) : 0;
 
+    let zipUrl = null;
+    if (esArrastre && sessionId) {
+      zipUrl = `/api/descargar?sessionId=${sessionId}`;
+    }
+
     return NextResponse.json({
       success: true,
       resumen: {
@@ -180,7 +207,8 @@ export async function POST(request) {
         pesoTotalNuevo,
         ahorroTotalBytes,
         ahorroTotalPorcentaje,
-        dirSalidaBase: modoSalida === 'carpeta_nueva' ? dirSalidaBase : 'Archivos reemplazados en origen',
+        dirSalidaBase: esArrastre ? 'Carpeta temporal (Descarga ZIP)' : modoSalida === 'carpeta_nueva' ? dirSalidaBase : 'Archivos reemplazados en origen',
+        zipUrl,
       },
       resultados,
     });

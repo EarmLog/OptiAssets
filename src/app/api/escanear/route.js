@@ -1,25 +1,47 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import sharp from 'sharp';
 
-const FORMATOS_PERMITIDOS = ['.png', '.jpg', '.jpeg', '.webp', '.avif', '.bmp', '.tiff'];
+const FORMATOS_PERMITIDOS = ['.png', '.jpg', '.jpeg', '.webp', '.avif', '.bmp', '.tiff', '.tif', '.jfif', '.jpe'];
 
-async function recorrerDirectorio(dirActual, dirBase, resultados = []) {
+async function recorrerDirectorio(dirActual, dirBase, resultados = [], advertencias = [], estadisticas = { subcarpetas: 0, archivosIgnorados: 0 }, nivelActual = 1, profundidadMaxima = null) {
   try {
     const entradas = await fs.promises.readdir(dirActual, { withFileTypes: true });
 
     for (const entrada of entradas) {
       const rutaCompleta = path.join(dirActual, entrada.name);
 
-      if (entrada.isDirectory()) {
-        await recorrerDirectorio(rutaCompleta, dirBase, resultados);
-      } else if (entrada.isFile()) {
+      let esDir = entrada.isDirectory();
+      let esArchivo = entrada.isFile();
+
+      // Resolver symlinks con stat si es necesario
+      if (entrada.isSymbolicLink() || (!esDir && !esArchivo)) {
+        try {
+          const statsReal = await fs.promises.stat(rutaCompleta);
+          esDir = statsReal.isDirectory();
+          esArchivo = statsReal.isFile();
+        } catch (err) {
+          advertencias.push(`Enlace simbólico roto o inaccesible: ${rutaCompleta}`);
+          continue;
+        }
+      }
+
+      if (esDir) {
+        estadisticas.subcarpetas++;
+        // Comprobar profundidad máxima si está definida
+        if (profundidadMaxima !== null && nivelActual >= profundidadMaxima) {
+          // Omitir profundizar más, pero registrar subcarpeta
+          continue;
+        }
+        await recorrerDirectorio(rutaCompleta, dirBase, resultados, advertencias, estadisticas, nivelActual + 1, profundidadMaxima);
+      } else if (esArchivo) {
         const ext = path.extname(entrada.name).toLowerCase();
         if (FORMATOS_PERMITIDOS.includes(ext)) {
           try {
             const stats = await fs.promises.stat(rutaCompleta);
-            const metadata = await sharp(rutaCompleta).metadata();
+            const metadata = await sharp(rutaCompleta, { failOnError: false }).metadata();
             const rutaRelativa = path.relative(dirBase, rutaCompleta);
 
             resultados.push({
@@ -31,24 +53,27 @@ async function recorrerDirectorio(dirActual, dirBase, resultados = []) {
               peso: stats.size,
               ancho: metadata.width || 0,
               alto: metadata.height || 0,
+              origen: 'disco',
             });
           } catch (err) {
-            console.error(`Error leyendo metadatos de ${rutaCompleta}:`, err.message);
+            advertencias.push(`No se pudieron leer metadatos de ${entrada.name}: ${err.message}`);
           }
+        } else {
+          estadisticas.archivosIgnorados++;
         }
       }
     }
   } catch (error) {
-    console.error(`Error accediendo al directorio ${dirActual}:`, error.message);
+    advertencias.push(`Error accediendo a la carpeta ${dirActual}: ${error.message}`);
   }
 
-  return resultados;
+  return { resultados, advertencias, estadisticas };
 }
 
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { ruta } = body;
+    let { ruta, profundidadMaxima = null } = body;
 
     if (!ruta || typeof ruta !== 'string') {
       return NextResponse.json(
@@ -57,7 +82,15 @@ export async function POST(request) {
       );
     }
 
-    const rutaAbsoluta = path.resolve(ruta.trim());
+    // Limpiar comillas iniciales/finales y espacios
+    ruta = ruta.trim().replace(/^['"]|['"]$/g, '');
+
+    // Expandir tilde (~) si existe
+    if (ruta.startsWith('~')) {
+      ruta = path.join(os.homedir(), ruta.slice(1));
+    }
+
+    const rutaAbsoluta = path.resolve(ruta);
 
     try {
       const stats = await fs.promises.stat(rutaAbsoluta);
@@ -69,17 +102,33 @@ export async function POST(request) {
       }
     } catch (err) {
       return NextResponse.json(
-        { error: 'El directorio no existe o no se tienen permisos de lectura.' },
+        { error: `El directorio "${rutaAbsoluta}" no existe o no hay permisos de lectura.` },
         { status: 404 }
       );
     }
 
-    const imagenesEncontradas = await recorrerDirectorio(rutaAbsoluta, rutaAbsoluta);
+    const { resultados, advertencias, estadisticas } = await recorrerDirectorio(
+      rutaAbsoluta,
+      rutaAbsoluta,
+      [],
+      [],
+      { subcarpetas: 0, archivosIgnorados: 0 },
+      1,
+      profundidadMaxima
+    );
+
+    let mensajeDiagnostico = null;
+    if (resultados.length === 0) {
+      mensajeDiagnostico = `Directorio válido, pero no se encontraron imágenes soportadas (${FORMATOS_PERMITIDOS.join(', ')}). Subcarpetas exploradas: ${estadisticas.subcarpetas}, Archivos ignorados por formato: ${estadisticas.archivosIgnorados}.`;
+    }
 
     return NextResponse.json({
       success: true,
-      total: imagenesEncontradas.length,
-      imagenes: imagenesEncontradas,
+      total: resultados.length,
+      imagenes: resultados,
+      advertencias,
+      estadisticas,
+      mensajeDiagnostico,
     });
   } catch (error) {
     console.error('Error en POST /api/escanear:', error);

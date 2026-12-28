@@ -8,17 +8,17 @@ import {
   Play, 
   CheckCircle2, 
   AlertCircle, 
-  ArrowRight, 
-  Layers, 
   HardDrive, 
-  TrendingDown, 
   CheckSquare, 
   Square,
   RefreshCw,
   FileCheck,
-  Sparkles
+  Sparkles,
+  Download,
+  Trash2
 } from 'lucide-react';
 import ModalConfiguracion from '@/components/ui/ModalConfiguracion';
+import ZonaArrastre from '@/components/modules/ZonaArrastre';
 
 export default function Home() {
   const [rutaCarpeta, setRutaCarpeta] = useState('');
@@ -28,6 +28,9 @@ export default function Home() {
   const [seleccionadas, setSeleccionadas] = useState({});
   const [error, setError] = useState('');
   const [notificacion, setNotificacion] = useState(null);
+  const [advertencias, setAdvertencias] = useState([]);
+  const [mensajeDiagnostico, setMensajeDiagnostico] = useState('');
+  const [sessionId, setSessionId] = useState(null);
   
   // Modal de configuración y resultados
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -42,7 +45,24 @@ export default function Home() {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
-  // Escanear carpeta
+  // Manejar carga desde ZonaArrastre
+  const handleImagenesArrastradas = (data) => {
+    setError('');
+    setAdvertencias(data.advertencias || []);
+    setMensajeDiagnostico(data.total === 0 ? 'No se encontraron imágenes soportadas en la carpeta arrastrada.' : '');
+    setImagenes(data.imagenes || []);
+    setSessionId(data.sessionId || null);
+    setResultadoProceso(null);
+
+    const selInicial = {};
+    (data.imagenes || []).forEach((img) => {
+      selInicial[img.id] = true;
+    });
+    setSeleccionadas(selInicial);
+    setNotificacion(`Se analizaron ${data.total} imágenes mediante arrastre.`);
+  };
+
+  // Escanear carpeta por ruta absoluta
   const handleEscanear = async (e) => {
     e.preventDefault();
     if (!rutaCarpeta.trim()) {
@@ -51,14 +71,17 @@ export default function Home() {
     }
 
     setError('');
+    setAdvertencias([]);
+    setMensajeDiagnostico('');
     setCargandoEscaneo(true);
     setResultadoProceso(null);
+    setSessionId(null);
 
     try {
       const res = await fetch('/api/escanear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ruta: rutaCarpeta }),
+        body: JSON.stringify({ ruta: rutaCarpeta, profundidadMaxima: 2 }),
       });
 
       const data = await res.json();
@@ -67,11 +90,12 @@ export default function Home() {
         throw new Error(data.error || 'Error al escanear el directorio.');
       }
 
-      setImagenes(data.imagenes);
+      setImagenes(data.imagenes || []);
+      setAdvertencias(data.advertencias || []);
+      setMensajeDiagnostico(data.mensajeDiagnostico || '');
       
-      // Seleccionar todas por defecto
       const selInicial = {};
-      data.imagenes.forEach((img) => {
+      (data.imagenes || []).forEach((img) => {
         selInicial[img.id] = true;
       });
       setSeleccionadas(selInicial);
@@ -83,7 +107,6 @@ export default function Home() {
     }
   };
 
-  // Seleccionar / deseleccionar todas
   const toggleSeleccionarTodas = () => {
     const todasSeleccionadas = Object.values(seleccionadas).every(Boolean);
     const nuevoEstado = {};
@@ -100,7 +123,6 @@ export default function Home() {
     }));
   };
 
-  // Ejecutar optimización
   const handleEjecutarProceso = async (opciones) => {
     const idsSeleccionados = Object.keys(seleccionadas).filter((id) => seleccionadas[id]);
     const imgsAProcesar = imagenes.filter((img) => idsSeleccionados.includes(img.id));
@@ -117,7 +139,7 @@ export default function Home() {
       const res = await fetch('/api/procesar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imagenes: imgsAProcesar, opciones }),
+        body: JSON.stringify({ imagenes: imgsAProcesar, opciones, sessionId }),
       });
 
       const data = await res.json();
@@ -133,6 +155,17 @@ export default function Home() {
     } finally {
       setCargandoProceso(false);
     }
+  };
+
+  const reiniciarSesion = () => {
+    setImagenes([]);
+    setSeleccionadas({});
+    setSessionId(null);
+    setResultadoProceso(null);
+    setAdvertencias([]);
+    setMensajeDiagnostico('');
+    setNotificacion(null);
+    setRutaCarpeta('');
   };
 
   const cantidadSeleccionadas = Object.values(seleccionadas).filter(Boolean).length;
@@ -152,11 +185,11 @@ export default function Home() {
             <h1 className="text-xl font-bold tracking-tight text-text-primary flex items-center space-x-2">
               <span>AssetSlim</span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-surface-highest text-primary">
-                v0.0.1
+                v0.0.2
               </span>
             </h1>
             <p className="text-xs text-text-secondary">
-              Optimización avanzada y conversión por lotes para proyectos y videojuegos
+              Optimización y conversión por lotes con soporte para arrastre y subcarpetas
             </p>
           </div>
         </div>
@@ -169,7 +202,7 @@ export default function Home() {
             </div>
             <input
               type="text"
-              placeholder="Ruta absoluta de la carpeta (ej. /home/usuario/proyectos/assets)"
+              placeholder="Ruta absoluta (ej. /home/usuario/proyectos/assets)"
               value={rutaCarpeta}
               onChange={(e) => setRutaCarpeta(e.target.value)}
               className="w-full pl-10 pr-4 py-2.5 bg-surface-highest text-text-primary text-xs rounded-full border border-white/10 outline-none focus:border-primary font-mono placeholder:text-text-muted transition-all shadow-inner"
@@ -187,11 +220,27 @@ export default function Home() {
             )}
             <span>{cargandoEscaneo ? 'Escaneando...' : 'Escanear'}</span>
           </button>
+          {imagenes.length > 0 && (
+            <button
+              type="button"
+              onClick={reiniciarSesion}
+              className="p-2.5 rounded-full bg-surface-highest text-text-secondary hover:text-danger hover:bg-danger/10 transition-colors"
+              title="Limpiar sesión"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
         </form>
       </header>
 
-      {/* Alertas y Notificaciones */}
-      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 space-y-4">
+      {/* Cuerpo principal */}
+      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 space-y-6 flex-1">
+        {/* Zona de Arrastre (si no hay imágenes cargadas) */}
+        {imagenes.length === 0 && (
+          <ZonaArrastre onImagenesCargadas={handleImagenesArrastradas} cargando={cargandoEscaneo} />
+        )}
+
+        {/* Alertas, Diagnósticos y Advertencias */}
         {error && (
           <div className="p-4 rounded-20px bg-danger/10 border border-danger/20 text-danger flex items-center space-x-3 text-xs">
             <AlertCircle className="w-5 h-5 shrink-0" />
@@ -199,7 +248,28 @@ export default function Home() {
           </div>
         )}
 
-        {notificacion && !error && (
+        {mensajeDiagnostico && !error && (
+          <div className="p-4 rounded-20px bg-warning/10 border border-warning/20 text-warning flex items-start space-x-3 text-xs">
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <span>{mensajeDiagnostico}</span>
+          </div>
+        )}
+
+        {advertencias.length > 0 && (
+          <div className="p-4 rounded-20px bg-warning/10 border border-warning/20 text-warning space-y-1 text-xs">
+            <p className="font-semibold flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4" />
+              <span>Advertencias durante el análisis:</span>
+            </p>
+            <ul className="list-disc list-inside space-y-0.5 opacity-90 pl-1">
+              {advertencias.map((adv, idx) => (
+                <li key={idx}>{adv}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {notificacion && !error && !mensajeDiagnostico && (
           <div className="p-4 rounded-20px bg-success/10 border border-success/20 text-success flex items-center space-x-3 text-xs">
             <CheckCircle2 className="w-5 h-5 shrink-0" />
             <span>{notificacion}</span>
@@ -246,7 +316,7 @@ export default function Home() {
                 </div>
                 <div>
                   <p className="text-xs text-text-secondary">Acción masiva</p>
-                  <p className="text-xs font-semibold text-primary">Listo para procesar</p>
+                  <p className="text-xs font-semibold text-primary">Listo para optimizar</p>
                 </div>
               </div>
               <button
@@ -268,7 +338,7 @@ export default function Home() {
         {/* Resumen del último proceso */}
         {resultadoProceso && (
           <div className="p-6 rounded-28px bg-surface-high border border-success/30 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-4">
               <div className="flex items-center space-x-3">
                 <div className="p-2.5 rounded-20px bg-success/20 text-success">
                   <FileCheck className="w-6 h-6" />
@@ -278,13 +348,26 @@ export default function Home() {
                   <p className="text-xs text-text-secondary">{resultadoProceso.dirSalidaBase}</p>
                 </div>
               </div>
-              <div className="text-right">
-                <span className="text-2xl font-black text-success">
-                  -{resultadoProceso.ahorroTotalPorcentaje}%
-                </span>
-                <p className="text-xs text-text-secondary">
-                  Ahorro de {formatearBytes(resultadoProceso.ahorroTotalBytes)}
-                </p>
+              
+              <div className="flex items-center space-x-4">
+                <div className="text-right">
+                  <span className="text-2xl font-black text-success">
+                    -{resultadoProceso.ahorroTotalPorcentaje}%
+                  </span>
+                  <p className="text-xs text-text-secondary">
+                    Ahorro de {formatearBytes(resultadoProceso.ahorroTotalBytes)}
+                  </p>
+                </div>
+
+                {resultadoProceso.zipUrl && (
+                  <a
+                    href={resultadoProceso.zipUrl}
+                    className="px-5 py-3 rounded-full text-xs font-semibold bg-success text-on-primary hover:opacity-90 transition-all shadow-lg flex items-center space-x-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Descargar ZIP</span>
+                  </a>
+                )}
               </div>
             </div>
 
@@ -310,7 +393,7 @@ export default function Home() {
         )}
 
         {/* Tabla Interactiva de Imágenes */}
-        {imagenes.length > 0 ? (
+        {imagenes.length > 0 && (
           <div className="bg-surface rounded-28px border border-white/5 overflow-hidden shadow-xl mb-12">
             <div className="px-6 py-4 border-b border-white/5 flex items-center justify-between bg-surface-low">
               <div className="flex items-center space-x-3">
@@ -389,18 +472,6 @@ export default function Home() {
                   })}
                 </tbody>
               </table>
-            </div>
-          </div>
-        ) : (
-          <div className="py-20 text-center space-y-4 bg-surface rounded-28px border border-white/5 mb-12">
-            <div className="w-16 h-16 mx-auto rounded-20px bg-surface-high text-text-muted flex items-center justify-center">
-              <FolderSearch className="w-8 h-8" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-base font-semibold text-text-primary">Ninguna carpeta escaneada</h3>
-              <p className="text-xs text-text-secondary max-w-sm mx-auto">
-                Introduce la ruta absoluta de tu carpeta de assets o videojuegos en la barra superior y pulsa Escanear.
-              </p>
             </div>
           </div>
         )}
