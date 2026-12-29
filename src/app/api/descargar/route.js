@@ -2,10 +2,10 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { ZipArchive } from 'archiver';
 
 export async function GET(request) {
   try {
-    const archiver = require('archiver');
     const { searchParams } = new URL(request.url);
     const sessionId = searchParams.get('sessionId');
 
@@ -30,9 +30,15 @@ export async function GET(request) {
       );
     }
 
-    // Crear stream de archivo ZIP usando archiver
-    const archive = archiver('zip', {
-      zlib: { level: 9 },
+    // Crear stream de archivo ZIP usando ZipArchive de archiver v8
+    const archive = new ZipArchive({
+      zlib: { level: 9 }, // Máxima compresión
+    });
+
+    archive.on('warning', (err) => {
+      if (err.code !== 'ENOENT') {
+        console.warn('Advertencia en archiver:', err);
+      }
     });
 
     const stream = new ReadableStream({
