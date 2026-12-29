@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { 
   FolderSearch, 
+  FolderOpen,
   Image as ImageIcon, 
   Sliders, 
   Play, 
@@ -35,6 +36,27 @@ export default function Home() {
   // Modal de configuración y resultados
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [resultadoProceso, setResultadoProceso] = useState(null);
+  const [abriendoSelector, setAbriendoSelector] = useState(false);
+
+  // Abrir buscador nativo de carpetas (XFCE / Linux GTK)
+  const handleAbrirSelector = async () => {
+    setAbriendoSelector(true);
+    setError('');
+    try {
+      const res = await fetch('/api/seleccionar-carpeta', {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error al abrir el selector.');
+      if (data.ruta) {
+        setRutaCarpeta(data.ruta);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAbriendoSelector(false);
+    }
+  };
 
   // Formatear bytes a KB o MB legible
   const formatearBytes = (bytes) => {
@@ -208,6 +230,20 @@ export default function Home() {
               className="w-full pl-10 pr-4 py-2.5 bg-surface-highest text-text-primary text-xs rounded-full border border-white/10 outline-none focus:border-primary font-mono placeholder:text-text-muted transition-all shadow-inner"
             />
           </div>
+          <button
+            type="button"
+            onClick={handleAbrirSelector}
+            disabled={abriendoSelector}
+            className="px-4 py-2.5 rounded-full text-xs font-semibold bg-surface-highest text-text-primary hover:bg-surface-high transition-all flex items-center space-x-1.5 border border-white/10 shrink-0 disabled:opacity-50"
+            title="Abrir explorador de carpetas nativo (Linux XFCE)"
+          >
+            {abriendoSelector ? (
+              <RefreshCw className="w-4 h-4 animate-spin text-primary" />
+            ) : (
+              <FolderOpen className="w-4 h-4 text-primary" />
+            )}
+            <span>Examinar</span>
+          </button>
           <button
             type="submit"
             disabled={cargandoEscaneo}
